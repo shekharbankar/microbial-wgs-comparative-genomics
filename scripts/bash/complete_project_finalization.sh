@@ -95,25 +95,40 @@ echo "========== 5. GENE EXTRACTION AND ALIGNMENT =========="
 
 python scripts/python/extract_nitrofurantoin_gene_sequences.py
 
-# Align only if the extracted sequence files exist.
-# Never pass an already-aligned FASTA back into MAFFT as raw input.
+# Split the combined extracted FASTA into gene-specific files.
+python - <<'PYGENE'
+from pathlib import Path
+from Bio import SeqIO
+
+source = Path("results/analysis/nitrofurantoin_nfsA_nfsB_sequences.fasta")
+output = Path("results/analysis")
+
+records = list(SeqIO.parse(source, "fasta"))
+
+for gene in ("nfsA", "nfsB"):
+    selected = [
+        record for record in records
+        if len(record.id.split("|")) > 2
+        and record.id.split("|")[2] == gene
+    ]
+
+    if len(selected) != 6:
+        raise SystemExit(
+            f"FAIL: Expected 6 {gene} sequences; found {len(selected)}"
+        )
+
+    SeqIO.write(selected, output / f"{gene}_sequences.fasta", "fasta")
+    print(f"PASS: {gene} sequences prepared: {len(selected)}")
+
+PYGENE
 
 ALIGN_DIR="results/analysis/alignments"
 mkdir -p "$ALIGN_DIR"
 
-if [[ -s results/analysis/nfsA_sequences.fasta ]]; then
-    mafft --auto results/analysis/nfsA_sequences.fasta         > "$ALIGN_DIR/nfsA_aligned.fasta"
-    echo "Generated nfsA alignment."
-else
-    echo "NOTICE: nfsA_sequences.fasta was not generated at the expected path."
-fi
+mafft --auto results/analysis/nfsA_sequences.fasta > "$ALIGN_DIR/nfsA_aligned.fasta"
+mafft --auto results/analysis/nfsB_sequences.fasta > "$ALIGN_DIR/nfsB_aligned.fasta"
 
-if [[ -s results/analysis/nfsB_sequences.fasta ]]; then
-    mafft --auto results/analysis/nfsB_sequences.fasta         > "$ALIGN_DIR/nfsB_aligned.fasta"
-    echo "Generated nfsB alignment."
-else
-    echo "NOTICE: nfsB_sequences.fasta was not generated at the expected path."
-fi
+echo "PASS: Both gene alignments regenerated."
 
 # --------------------------------------------------
 # 6. TECHNICAL VALIDATION
@@ -319,4 +334,20 @@ outputs against the reported results.
 
 ## Key files
 
-- 
+- `results/analysis/validated_stop_gain_variants.tsv`
+- `results/analysis/stop_gain_genomic_coordinates.tsv`
+- `results/analysis/codon_effect_summary.tsv`
+- `results/analysis/phenotype_variant_evidence.tsv`
+- `results/analysis/final_variant_summary.tsv`
+- `results/qc/six_genome_qc.tsv`
+- `results/analysis/alignments/`
+
+## Limitations
+
+This project uses public genome assemblies and published phenotype
+measurements. It does not include experimental validation of enzyme
+activity or direct measurement of antimicrobial susceptibility.
+
+The reported variants should therefore be treated as sequence-supported
+candidates, not experimentally proven causes of resistance.
+EOF

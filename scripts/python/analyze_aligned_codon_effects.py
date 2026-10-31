@@ -1,7 +1,8 @@
 from pathlib import Path
+import csv
+
 from Bio import SeqIO
 from Bio.Seq import Seq
-import csv
 
 ALIGNMENT_DIR = Path("results/analysis/alignments")
 OUTPUT_DIR = Path("results/analysis")
@@ -13,138 +14,234 @@ COMPARISONS = [
     ("GCF_000599665.1", "ST2747-Parental", "GCF_000599705.1", "ST2747an"),
 ]
 
-variant_rows = []
-summary_rows = []
+
+def read_alignment(path):
+    records = {}
+
+    for record in SeqIO.parse(path, "fasta"):
+        parts = record.id.split("|")
+        if len(parts) < 3:
+            continue
+
+        metadata = dict(
+            item.split("=", 1) for item in parts[4:] if "=" in item
+        )
+
+        records[tuple(parts[:3])] = {
+            "sequence": str(record.seq).upper(),
+            "annotation": parts[3] if len(parts) > 3 else "unknown",
+            "pseudo": metadata.get("pseudo", "unknown"),
+            "partial": metadata.get("partial", "unknown"),
+        }
+
+    return records
+
 
 def translate_codon(sequence, position):
     start = ((position - 1) // 3) * 3
     codon = sequence[start:start + 3]
+
     if len(codon) != 3 or any(base not in "ACGT" for base in codon):
-        return codon, "", "CODON_REQUIRES_REVIEW"
-    return codon, str(Seq(codon).translate()), ""
+        return codon, ""
 
-for gene in ("nfsA", "nfsB"):
-    alignment_file = ALIGNMENT_DIR / f"{gene}_aligned.fasta"
-    records = {}
+    return codon, str(Seq(codon).translate())
 
-    for record in SeqIO.parse(alignment_file, "fasta"):
-        parts = record.id.split("|")
-        if len(parts) >= 3:
-            records[(parts[0], parts[1], parts[2])] = str(record.seq).upper()
 
-    for ref_acc, ref_name, alt_acc, alt_name in COMPARISONS:
-        ref_aligned = records.get((ref_acc, ref_name, gene))
-        alt_aligned = records.get((alt_acc, alt_name, gene))
-        comparison = f"{ref_name}_vs_{alt_name}"
-        mismatch_count = 0
-        gap_columns = 0
+def write_tsv(path, rows, fields):
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=fields,
+            delimiter="\t",
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerows(rows)
 
-        if ref_aligned is None or alt_aligned is None:
-            summary_rows.append({
-                "comparison": comparison,
-                "gene": gene,
-                "status": "SEQUENCE_NOT_FOUND",
-                "nucleotide_mismatches": "",
-                "gap_columns": "",
-            })
-            continue
 
-        if len(ref_aligned) != len(alt_aligned):
-            summary_rows.append({
-                "comparison": comparison,
-                "gene": gene,
-                "status": "ALIGNMENT_LENGTH_MISMATCH",
-                "nucleotide_mismatches": "",
-                "gap_columns": "",
-            })
-            continue
+def main():
+    variant_rows = []
+    summary_rows = []
 
-        ref_seq = ref_aligned.replace("-", "")
-        alt_seq = alt_aligned.replace("-", "")
-        ref_position = 0
-        alt_position = 0
+    for gene in ("nfsA", "nfsB"):
+        alignment_file = ALIGNMENT_DIR / f"{gene}_aligned.fasta"
 
-        for col, (rb, ab) in enumerate(zip(ref_aligned, alt_aligned), start=1):
-            if rb != "-":
-                ref_position += 1
-            if ab != "-":
-                alt_position += 1
+        if not alignment_file.is_file():
+            raise FileNotFoundError(f"Missing alignment: {alignment_file}")
 
-            if rb == "-" or ab == "-":
-                if rb != ab:
-                    gap_columns += 1
+        records = read_alignment(alignment_file)
+
+        for ref_acc, ref_name, alt_acc, alt_name in COMPARISONS:
+            comparison = f"{ref_name}_vs_{alt_name}"
+
+            ref = records.get((ref_acc, ref_name, gene))
+            alt = records.get((alt_acc, alt_name, gene))
+
+            if ref is None or alt is None:
+                summary_rows.append({
+                    "comparison": comparison,
+                    "gene": gene,
+                    "status": "SEQUENCE_NOT_FOUND",
+                    "nucleotide_mismatches": "",
+                    "gap_columns": "",
+                    "interpretation": "Sequence missing from alignment",
+                })
                 continue
 
-            if rb == ab or rb not in "ACGT" or ab not in "ACGT":
+            ref_aligned = ref["sequence"]
+            alt_aligned = alt["sequence"]
+
+            if len(ref_aligned) != len(alt_aligned):
+                summary_rows.append({
+                    "comparison": comparison,
+                    "gene": gene,
+                    "status": "ALIGNMENT_LENGTH_MISMATCH",
+                    "nucleotide_mismatches": "",
+                    "gap_columns": "",
+                    "interpretation": "Alignment requires review",
+                })
                 continue
 
-            mismatch_count += 1
-            ref_codon, ref_aa, ref_note = translate_codon(ref_seq, ref_position)
-            alt_codon, alt_aa, alt_note = translate_codon(alt_seq, alt_position)
+            ref_seq = ref_aligned.replace("-", "")
+            alt_seq = alt_aligned.replace("-", "")
 
-            if ref_note or alt_note:
-                effect = "CODON_REQUIRES_REVIEW"
-            elif ref_aa != "*" and alt_aa == "*":
-                effect = "STOP_GAINED"
-            elif ref_aa == "*" and alt_aa != "*":
-                effect = "STOP_LOST"
-            elif ref_aa == alt_aa:
-                effect = "SYNONYMOUS"
+            ref_position = alt_position = 0
+            mismatch_count = gap_columns = 0
+
+            pseudogene = (
+                ref["pseudo"] == "true" or alt["pseudo"] == "true"
+            )
+            partial = (
+                ref["partial"] != "not_marked"
+                or alt["partial"] != "not_marked"
+            )
+
+            for column, (ref_base, alt_base) in enumerate(
+                zip(ref_aligned, alt_aligned), start=1
+            ):
+                if ref_base != "-":
+                    ref_position += 1
+                if alt_base != "-":
+                    alt_position += 1
+
+                if ref_base == "-" or alt_base == "-":
+                    if ref_base != alt_base:
+                        gap_columns += 1
+                    continue
+
+                if (
+                    ref_base == alt_base
+                    or ref_base not in "ACGT"
+                    or alt_base not in "ACGT"
+                ):
+                    continue
+
+                mismatch_count += 1
+
+                ref_codon, ref_aa = translate_codon(ref_seq, ref_position)
+                alt_codon, alt_aa = translate_codon(alt_seq, alt_position)
+
+                effect = "NOT_INTERPRETED"
+                note = ""
+
+                if ref_aa and alt_aa == "*" and ref_aa != "*":
+                    effect = "STOP_GAINED_CANDIDATE"
+                    note = "Sequence-level candidate; functional effect not confirmed"
+                elif pseudogene:
+                    effect = "NOT_INTERPRETED_PSEUDOGENE"
+                    note = "At least one sequence is annotated as pseudogene"
+                elif partial:
+                    effect = "NOT_INTERPRETED_PARTIAL_CDS"
+                    note = "At least one CDS has a partial annotation"
+                elif ref_aa and alt_aa:
+                    if ref_aa == alt_aa:
+                        effect = "SYNONYMOUS"
+                    elif ref_aa == "*" and alt_aa != "*":
+                        effect = "STOP_LOST"
+                    else:
+                        effect = "AMINO_ACID_CHANGE"
+                else:
+                    effect = "CODON_REQUIRES_REVIEW"
+
+                if pseudogene:
+                    note += "; pseudogene annotation requires caution"
+                if partial:
+                    note += "; partial CDS annotation present"
+
+                variant_rows.append({
+                    "comparison": comparison,
+                    "gene": gene,
+                    "alignment_position_1based": column,
+                    "reference_cds_position_1based": ref_position,
+                    "derivative_cds_position_1based": alt_position,
+                    "reference_base": ref_base,
+                    "derivative_base": alt_base,
+                    "reference_codon": ref_codon,
+                    "derivative_codon": alt_codon,
+                    "reference_aa": ref_aa,
+                    "derivative_aa": alt_aa,
+                    "effect": effect,
+                    "note": note,
+                })
+
+            if pseudogene:
+                status = "REVIEW_PSEUDOGENE_ANNOTATION"
+            elif partial:
+                status = "REVIEW_PARTIAL_CDS"
+            elif gap_columns:
+                status = "REVIEW_ALIGNMENT_GAPS"
             else:
-                effect = "AMINO_ACID_CHANGE"
+                status = "OK"
 
-            note = ""
-            if alt_name == "ST540a":
-                note = "NCBI-annotated partial 3-prime CDS; interpret cautiously"
-
-            variant_rows.append({
+            summary_rows.append({
                 "comparison": comparison,
                 "gene": gene,
-                "alignment_position_1based": col,
-                "reference_cds_position_1based": ref_position,
-                "derivative_cds_position_1based": alt_position,
-                "reference_base": rb,
-                "derivative_base": ab,
-                "reference_codon": ref_codon,
-                "derivative_codon": alt_codon,
-                "reference_aa": ref_aa,
-                "derivative_aa": alt_aa,
-                "effect": effect,
-                "note": note,
+                "status": status,
+                "nucleotide_mismatches": mismatch_count,
+                "gap_columns": gap_columns,
+                "interpretation": (
+                    "Sequence differences reported; functional effects not established"
+                    if pseudogene or partial
+                    else "Coding effects predicted from annotated CDS"
+                ),
             })
 
-        summary_rows.append({
-            "comparison": comparison,
-            "gene": gene,
-            "status": "REVIEW_PARTIAL_CDS" if alt_name == "ST540a" else "OK",
-            "nucleotide_mismatches": mismatch_count,
-            "gap_columns": gap_columns,
-        })
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    variant_fields = [
+        "comparison", "gene", "alignment_position_1based",
+        "reference_cds_position_1based", "derivative_cds_position_1based",
+        "reference_base", "derivative_base", "reference_codon",
+        "derivative_codon", "reference_aa", "derivative_aa",
+        "effect", "note",
+    ]
 
-variant_fields = [
-    "comparison", "gene", "alignment_position_1based",
-    "reference_cds_position_1based", "derivative_cds_position_1based",
-    "reference_base", "derivative_base", "reference_codon",
-    "derivative_codon", "reference_aa", "derivative_aa", "effect", "note",
-]
-summary_fields = [
-    "comparison", "gene", "status", "nucleotide_mismatches", "gap_columns",
-]
+    summary_fields = [
+        "comparison", "gene", "status",
+        "nucleotide_mismatches", "gap_columns", "interpretation",
+    ]
 
-with (OUTPUT_DIR / "aligned_codon_variant_details.tsv").open("w", newline="") as handle:
-    writer = csv.DictWriter(handle, fieldnames=variant_fields, delimiter="\t")
-    writer.writeheader()
-    writer.writerows(variant_rows)
+    write_tsv(
+        OUTPUT_DIR / "aligned_codon_variant_details.tsv",
+        variant_rows,
+        variant_fields,
+    )
+    write_tsv(
+        OUTPUT_DIR / "aligned_codon_comparison_summary.tsv",
+        summary_rows,
+        summary_fields,
+    )
 
-with (OUTPUT_DIR / "aligned_codon_comparison_summary.tsv").open("w", newline="") as handle:
-    writer = csv.DictWriter(handle, fieldnames=summary_fields, delimiter="\t")
-    writer.writeheader()
-    writer.writerows(summary_rows)
+    candidates = sum(
+        row["effect"] == "STOP_GAINED_CANDIDATE"
+        for row in variant_rows
+    )
 
-print(f"Comparisons summarized: {len(summary_rows)}")
-print(f"Nucleotide variant rows: {len(variant_rows)}")
-print("Saved: results/analysis/aligned_codon_variant_details.tsv")
-print("Saved: results/analysis/aligned_codon_comparison_summary.tsv")
-print("Interpretation: candidate sequence effects, not proof of resistance causation.")
+    print("Comparisons summarized:", len(summary_rows))
+    print("Nucleotide differences reported:", len(variant_rows))
+    print("Stop-gain candidates:", candidates)
+    print("Updated aligned analysis results.")
+
+
+if __name__ == "__main__":
+    main()
