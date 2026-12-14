@@ -336,7 +336,6 @@ outputs against the reported results.
 
 - `results/analysis/validated_stop_gain_variants.tsv`
 - `results/analysis/stop_gain_genomic_coordinates.tsv`
-- `results/analysis/codon_effect_summary.tsv`
 - `results/analysis/phenotype_variant_evidence.tsv`
 - `results/analysis/final_variant_summary.tsv`
 - `results/qc/six_genome_qc.tsv`

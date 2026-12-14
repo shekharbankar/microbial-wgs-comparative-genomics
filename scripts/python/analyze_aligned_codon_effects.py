@@ -117,7 +117,10 @@ def main():
             ref_position = 0
             alt_position = 0
             mismatch_count = 0
-            gap_columns = 0
+            gap_columns = sum(
+                1 for a, b in zip(ref_aligned, alt_aligned)
+                if a != b and (a == "-" or b == "-")
+            )
 
             pseudogene = (
                 ref["pseudo"] == "true" or alt["pseudo"] == "true"
@@ -138,8 +141,6 @@ def main():
                     alt_position += 1
 
                 if ref_base == "-" or alt_base == "-":
-                    if ref_base != alt_base:
-                        gap_columns += 1
                     continue
 
                 if ref_base == alt_base:
@@ -150,17 +151,25 @@ def main():
 
                 mismatch_count += 1
 
-                ref_codon, ref_aa = translate_codon(
-                    ref_seq, ref_position
-                )
-                alt_codon, alt_aa = translate_codon(
-                    alt_seq, alt_position
-                )
+                if gap_columns:
+                    ref_codon = alt_codon = ""
+                    ref_aa = alt_aa = ""
+                else:
+                    ref_codon, ref_aa = translate_codon(
+                        ref_seq, ref_position
+                    )
+                    alt_codon, alt_aa = translate_codon(
+                        alt_seq, alt_position
+                    )
 
                 note = []
                 effect = "CODON_REQUIRES_REVIEW"
 
-                if pseudogene:
+                if gap_columns:
+                    effect = "NOT_INTERPRETED_ALIGNMENT_GAPS"
+                    note.append("Alignment gaps require codon review")
+
+                elif pseudogene:
                     effect = "NOT_INTERPRETED_PSEUDOGENE"
                     note.append("Pseudogene annotation present")
 
@@ -201,12 +210,12 @@ def main():
                     "note": "; ".join(note),
                 })
 
-            if pseudogene:
+            if gap_columns:
+                status = "REVIEW_ALIGNMENT_GAPS"
+            elif pseudogene:
                 status = "REVIEW_PSEUDOGENE_ANNOTATION"
             elif partial:
                 status = "REVIEW_PARTIAL_OR_UNKNOWN_CDS"
-            elif gap_columns:
-                status = "REVIEW_ALIGNMENT_GAPS"
             else:
                 status = "OK"
 

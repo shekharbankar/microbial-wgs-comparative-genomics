@@ -106,7 +106,6 @@ Codon analysis:
 
     results/analysis/aligned_codon_variant_details.tsv
     results/analysis/aligned_codon_comparison_summary.tsv
-    results/analysis/codon_effect_summary.tsv
 
 Phenotype evidence:
 
