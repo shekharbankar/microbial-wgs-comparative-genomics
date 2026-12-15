@@ -57,7 +57,6 @@ This workflow performs the main project analysis, including:
 - Gene sequence extraction
 - Candidate variant validation
 - Genomic coordinate mapping
-- Codon-effect analysis
 - Multiple-sequence alignment
 - Scientific validation report generation
 
