@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "data/metadata/nitrofurantoin_six_genome_manifest.tsv"
 ANNOTATIONS = ROOT / "data/processed/annotations/ncbi_dataset/data"
 OUTPUT = ROOT / "results/analysis/nitrofurantoin_gene_annotation_status.tsv"
-TARGETS = {"nfsA", "nfsB"}
 
+TARGETS = {"nfsA", "nfsB"}
 FIELDS = [
     "assembly_accession", "sample_name", "strain", "condition",
     "nitrofurantoin_MIC_ug_per_mL", "gene", "annotation_status",
@@ -37,6 +37,7 @@ def main():
                     continue
 
                 fields = line.rstrip("\n").split("\t")
+
                 if len(fields) != 9 or fields[2] not in {"gene", "pseudogene"}:
                     continue
 
@@ -48,6 +49,7 @@ def main():
 
                 if gene not in TARGETS:
                     continue
+
                 if gene in found:
                     raise ValueError(f"Duplicate {gene} entry: {accession}")
 
@@ -57,12 +59,13 @@ def main():
                     or attrs.get("pseudo", "").lower() == "true"
                     or attrs.get("gene_biotype") == "pseudogene"
                 )
-                status = (
-                    "pseudogene_annotated" if pseudo
-                    else "protein_coding_annotated"
-                    if attrs.get("gene_biotype") == "protein_coding"
-                    else "other_or_uncertain_annotation"
-                )
+
+                if pseudo:
+                    status = "pseudogene_annotated"
+                elif attrs.get("gene_biotype") == "protein_coding":
+                    status = "protein_coding_annotated"
+                else:
+                    status = "other_or_uncertain_annotation"
 
                 rows.append({
                     "assembly_accession": accession,
@@ -77,7 +80,7 @@ def main():
                     "end": fields[4],
                     "strand": fields[6],
                     "locus_tag": attrs.get("locus_tag", ""),
-                    "gff_feature_type": fields[2]
+                    "gff_feature_type": fields[2],
                 })
 
         missing = TARGETS - found
@@ -85,8 +88,11 @@ def main():
             raise ValueError(f"{accession}: missing genes {sorted(missing)}")
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+
     with OUTPUT.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS, delimiter="\t")
+        writer = csv.DictWriter(
+            file, fieldnames=FIELDS, delimiter="\t", lineterminator="\n"
+        )
         writer.writeheader()
         writer.writerows(rows)
 
