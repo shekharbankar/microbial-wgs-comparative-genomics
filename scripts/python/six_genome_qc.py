@@ -54,7 +54,7 @@ def main():
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with OUTPUT.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(
-            file, fieldnames=rows[0].keys(), delimiter="\t"
+            file, fieldnames=rows[0].keys(), delimiter="\t", lineterminator="\n"
         )
         writer.writeheader()
         writer.writerows(rows)
