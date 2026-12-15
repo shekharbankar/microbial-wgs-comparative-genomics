@@ -41,28 +41,23 @@ def map_position(accession, locus_tag, gene, position, expected_base):
     cds_base = cds[position - 1]
 
     if cds_base != expected_base:
-        raise ValueError(
-            f"CDS base mismatch: {accession} {gene} position {position}"
-        )
+        raise ValueError(f"CDS base mismatch: {accession} {gene} position {position}")
 
-    start = int(feature.location.start)
-    end = int(feature.location.end)
+    strand = feature.location.strand
 
-    if feature.location.strand == 1:
-        coordinate = start + position
-        strand = "+"
-    elif feature.location.strand == -1:
-        coordinate = end - position + 1
-        strand = "-"
+    if strand == 1:
+        coordinate = int(feature.location.start) + position
+    elif strand == -1:
+        coordinate = int(feature.location.end) - position + 1
     else:
         raise ValueError(f"Unknown strand: {accession}, {gene}")
 
     forward_base = str(record.seq[coordinate - 1]).upper()
-    genomic_cds_base = (
-        forward_base if strand == "+" else forward_base.translate(COMPLEMENT)
+    genomic_base = (
+        forward_base if strand == 1 else forward_base.translate(COMPLEMENT)
     )
 
-    if genomic_cds_base != cds_base:
+    if genomic_base != cds_base:
         raise ValueError(f"Strand/base verification failed: {accession}, {gene}")
 
     codon_start = ((position - 1) // 3) * 3
@@ -70,7 +65,7 @@ def map_position(accession, locus_tag, gene, position, expected_base):
     return {
         "record": record.id,
         "coordinate": coordinate,
-        "strand": strand,
+        "strand": "+" if strand == 1 else "-",
         "cds_base": cds_base,
         "genomic_forward_base": forward_base,
         "codon": cds[codon_start:codon_start + 3],
@@ -89,19 +84,12 @@ def main():
         position = int(row["cds_position"])
 
         reference = map_position(
-            row["reference_accession"],
-            row["reference_locus_tag"],
-            gene,
-            position,
-            row["reference_base"],
+            row["reference_accession"], row["reference_locus_tag"],
+            gene, position, row["reference_base"]
         )
-
         derivative = map_position(
-            row["derivative_accession"],
-            row["derivative_locus_tag"],
-            gene,
-            position,
-            row["derivative_base"],
+            row["derivative_accession"], row["derivative_locus_tag"],
+            gene, position, row["derivative_base"]
         )
 
         if reference["codon"] != row["reference_codon"]:
@@ -145,10 +133,8 @@ def main():
 
     with OUTPUT.open("w", newline="") as handle:
         writer = csv.DictWriter(
-            handle,
-            fieldnames=list(results[0]),
-            delimiter="\t",
-            lineterminator="\n",
+            handle, fieldnames=list(results[0]),
+            delimiter="\t", lineterminator="\n"
         )
         writer.writeheader()
         writer.writerows(results)

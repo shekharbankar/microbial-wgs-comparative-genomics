@@ -132,7 +132,6 @@ Detailed evidence:
 - `results/analysis/pairwise_mismatch_details.tsv`
 - `results/analysis/aligned_codon_variant_details.tsv`
 - `results/analysis/aligned_codon_comparison_summary.tsv`
-- `results/analysis/codon_effect_summary.tsv`
 - `results/analysis/comparative_genomics_report.md`
 
 ### Variant validation

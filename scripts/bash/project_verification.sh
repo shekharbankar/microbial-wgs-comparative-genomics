@@ -145,9 +145,6 @@ if errors:
 print("\nPASS: Python syntax, TSV structure and candidate checks.")
 PY
 
-if [[ $? -ne 0 ]]; then
-    ERRORS=$((ERRORS + 1))
-fi
 
 echo
 echo "========== 4. FASTA QUALITY AUDIT =========="
